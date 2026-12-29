@@ -2,17 +2,20 @@
 import hashlib
 import io
 import json
+import re
 import sys
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
 
 import bump_llvm
 
 PAYLOAD = b"llvm-project src " * 128
 SEED = "llvmorg-23.1.3\n" + "0" * 64 + "\n"
+PYPROJECT = 'cmake.version = ">=3.26"\nversion = "23.1.3.post1"\nminimum-version = "x"\n'
 
 
 def make_release(tag: str, payload: bytes, size: int | None = None) -> dict:
@@ -32,9 +35,11 @@ def no_download(url: str, timeout: int = 120) -> bytes:
     raise AssertionError("fetch_url must not run here")
 
 
-def test_newer_tag_rewrites_both_lines(tmp_path, monkeypatch):
+def test_newer_tag_rewrites_both_files(tmp_path, monkeypatch):
     vfile = tmp_path / "llvm-version.txt"
     vfile.write_text(SEED)
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(PYPROJECT)
     rj = tmp_path / "releases.json"
     rj.write_text(json.dumps(make_release("llvmorg-23.1.4", PAYLOAD)))
     monkeypatch.setattr(bump_llvm, "fetch_url", lambda url, timeout=120: PAYLOAD)
@@ -42,6 +47,26 @@ def test_newer_tag_rewrites_both_lines(tmp_path, monkeypatch):
     assert rc == 0
     want = "llvmorg-23.1.4\n" + hashlib.sha256(PAYLOAD).hexdigest() + "\n"
     assert vfile.read_text() == want
+    assert pyproject.read_text() == PYPROJECT.replace("23.1.3.post1", "23.1.4")
+
+
+def test_missing_version_line_raises_and_writes_nothing(tmp_path, monkeypatch):
+    vfile = tmp_path / "llvm-version.txt"
+    vfile.write_text(SEED)
+    (tmp_path / "pyproject.toml").write_text("[project]\n")
+    rj = tmp_path / "releases.json"
+    rj.write_text(json.dumps(make_release("llvmorg-23.1.4", PAYLOAD)))
+    monkeypatch.setattr(bump_llvm, "fetch_url", lambda url, timeout=120: PAYLOAD)
+    with pytest.raises(ValueError, match="version line"):
+        bump_llvm.main([str(vfile), "--releases-json", str(rj)])
+    assert vfile.read_text() == SEED
+
+
+def test_the_package_version_matches_the_llvm_pin():
+    tag, _ = bump_llvm.read_version(ROOT / "llvm-version.txt")
+    text = (ROOT / "pyproject.toml").read_text()
+    version = re.search(r'^version = "(.*)"$', text, flags=re.M).group(1)
+    assert re.sub(r"\.post\d+$", "", version) == tag.removeprefix("llvmorg-")
 
 
 def test_same_tag_is_noop(tmp_path, monkeypatch):

@@ -2,12 +2,14 @@ name: bump-llvm
 
 on:
   schedule:
-    - cron: "17 4 * * 1"
+    - cron: "17 4 * * *"
   workflow_dispatch: {}
 
 permissions:
   contents: write
-  pull-requests: write
+  actions: write
+
+concurrency: bump-llvm
 
 jobs:
   bump:
@@ -24,19 +26,18 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
-      - name: Detect a changed pin
-        id: changed
+      - name: Build, test and release the bump
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # On another branch, a manual run is a rehearsal: it publishes nothing.
+          RELEASE: ${{ github.ref == 'refs/heads/main' }}
         run: |
-          if ! git diff --quiet llvm-version.txt; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "tag=$(head -n1 llvm-version.txt)" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Open a bump PR
-        if: steps.changed.outputs.changed == 'true'
-        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1
-        with:
-          token: ${{ github.token }}
-          branch: bump-llvm
-          title: "Bump LLVM to ${{ steps.changed.outputs.tag }}"
-          body: "Automated bump by scripts/bump_llvm.py. The tarball sha256 in llvm-version.txt matches the GitHub release asset."
+          if git diff --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore: bump LLVM to $(head -n1 llvm-version.txt)"
+          git push -f origin HEAD:refs/heads/bump-llvm
+          url="$(gh workflow run wheels.yml --ref bump-llvm -f release="$RELEASE")"
+          echo "$url"
+          gh run watch "${url##*/}" --interval 60 --exit-status > /dev/null
+          git push origin --delete bump-llvm

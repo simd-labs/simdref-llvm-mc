@@ -5,8 +5,8 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      publish_existing:
-        description: Publish the musllinux wheels to the already released version
+      release:
+        description: Publish this commit to PyPI, tag it and move main to it. Works on main and bump-llvm only.
         type: boolean
         default: false
 
@@ -55,6 +55,12 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Test the bump script and the version pins
+        if: matrix.label == 'linux-x86_64'
+        run: |
+          python -m pip install pytest
+          python -m pytest tests/test_bump_llvm.py
+
       - name: Set up the MSVC environment
         if: matrix.label == 'windows-amd64'
         uses: ilammy/msvc-dev-cmd@v1
@@ -79,6 +85,8 @@ jobs:
       - name: Download the LLVM source tarball
         if: steps.cache-llvm.outputs.cache-hit != 'true'
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euxo pipefail
           tag="$(head -n1 llvm-version.txt)"
@@ -86,6 +94,8 @@ jobs:
           mkdir -p .llvm-src
           curl -fL --retry 3 -o .llvm-src/llvm-project.src.tar.xz \
             "https://github.com/llvm/llvm-project/releases/download/${tag}/llvm-project-${ver}.src.tar.xz"
+          # Nobody reviews a bump, so the file must have an attestation of the LLVM repository.
+          gh attestation verify .llvm-src/llvm-project.src.tar.xz --repo llvm/llvm-project
 
       - name: Install cibuildwheel
         run: python -m pip install cibuildwheel
@@ -112,24 +122,22 @@ jobs:
 
   publish:
     needs: wheels
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: inputs.release && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/bump-llvm')
     runs-on: ubuntu-24.04
     environment: pypi
     permissions:
       id-token: write
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
-      - name: Check the tag matches the package version
-        shell: bash
+      - name: Check that the tag is free and that main can move to this commit
         run: |
-          set -euo pipefail
-          pkg_version="$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)"
-          if [ "${GITHUB_REF_NAME#v}" != "$pkg_version" ]; then
-            echo "tag ${GITHUB_REF_NAME} does not match pyproject version $pkg_version"
-            exit 1
-          fi
+          TAG="v$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          git push --dry-run --atomic origin HEAD:refs/heads/main "HEAD:refs/tags/$TAG"
 
       - name: Download the wheels
         uses: actions/download-artifact@v4
@@ -142,42 +150,10 @@ jobs:
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
-
-  publish-musllinux:
-    needs: wheels
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_existing
-    runs-on: ubuntu-24.04
-    environment: pypi
-    permissions:
-      id-token: write
-      contents: read
-    steps:
-      - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
-
-      - name: Check the version is a released tag on this ref's history
-        shell: bash
-        run: |
-          set -euo pipefail
-          pkg_version="$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)"
-          # The wheel can only join an existing release: the version must be a
-          # tag in this ref's history.
-          if [ "$(git describe --tags --match "v${pkg_version}" --abbrev=0 2>/dev/null || true)" != "v${pkg_version}" ]; then
-            echo "version $pkg_version has no tag v${pkg_version} in this ref's history"
-            exit 1
-          fi
-
-      - name: Download the musllinux wheels
-        uses: actions/download-artifact@v4
-        with:
-          pattern: wheels-linux-musllinux-*
-          path: dist
-          merge-multiple: true
-
-      - run: ls -la dist
-
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
-        with:
+          # A re-run after a partial upload must be able to finish.
           skip-existing: true
+
+      # The tag comes last: it marks a version that is on PyPI.
+      - name: Tag the release and move main to it
+        run: git push --atomic origin HEAD:refs/heads/main "HEAD:refs/tags/$TAG"

@@ -1,4 +1,4 @@
-"""Bump the pinned LLVM release in llvm-version.txt."""
+"""Bump the pinned LLVM release in llvm-version.txt and the version in pyproject.toml."""
 
 import argparse
 import hashlib
@@ -63,6 +63,14 @@ def write_version(path: Path, tag: str, sha: str) -> None:
     path.write_text(f"{tag}\n{sha}\n")
 
 
+def write_package_version(path: Path, tag: str) -> None:
+    line = f'version = "{tag.removeprefix("llvmorg-")}"'
+    text, count = re.subn(r'^version = ".*"$', line, path.read_text(), flags=re.M)
+    if count != 1:
+        raise ValueError(f"{path} needs one version line, found {count}")
+    path.write_text(text)
+
+
 def asset_name(tag: str) -> str:
     return f"llvm-project-{tag.removeprefix('llvmorg-')}.src.tar.xz"
 
@@ -93,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.dry_run:
         print(f"{latest_tag} is newer than {current_tag}; "
-              f"would download the src tarball and rewrite {args.version_file}")
+              f"would download the src tarball and rewrite {args.version_file} and pyproject.toml")
         return 0
 
     assets = {a["name"]: a for a in release.get("assets", [])}
@@ -103,6 +111,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     data = fetch_asset(assets[name]["browser_download_url"], assets[name]["size"])
     sha = hashlib.sha256(data).hexdigest()
+    write_package_version(Path(args.version_file).with_name("pyproject.toml"), latest_tag)
     write_version(Path(args.version_file), latest_tag, sha)
     print(latest_tag)
     return 0
