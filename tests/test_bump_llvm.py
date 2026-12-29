@@ -1,5 +1,6 @@
 """Unit tests for scripts/bump_llvm.py."""
 import hashlib
+import io
 import json
 import sys
 from pathlib import Path
@@ -75,3 +76,17 @@ def test_size_mismatch_raises_and_writes_nothing(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="size"):
         bump_llvm.main([str(vfile), "--releases-json", str(rj)])
     assert vfile.read_bytes() == SEED.encode()
+
+
+def test_token_goes_to_the_api_host_only(monkeypatch):
+    seen = []
+
+    def urlopen(req, timeout):
+        seen.append(req.get_header("Authorization"))
+        return io.BytesIO(b"x")
+
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    monkeypatch.setattr(bump_llvm.urllib.request, "urlopen", urlopen)
+    bump_llvm.fetch_url(bump_llvm.API_URL)
+    bump_llvm.fetch_url("https://github.com/llvm/llvm-project/releases/download/x")
+    assert seen == ["Bearer t", None]

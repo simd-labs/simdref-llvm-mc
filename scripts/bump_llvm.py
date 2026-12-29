@@ -43,7 +43,7 @@ def read_version(path: Path) -> tuple[str, str]:
 def fetch_url(url: str, timeout: int = 120) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "simdref-llvm-mc-bump"})
     token = os.environ.get("GITHUB_TOKEN")
-    if token:
+    if token and url.startswith("https://api.github.com/"):
         req.add_header("Authorization", f"Bearer {token}")
     data = b""
     with urllib.request.urlopen(req, timeout=timeout) as resp:

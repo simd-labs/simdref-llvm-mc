@@ -21,6 +21,8 @@ jobs:
 
       - name: Bump LLVM if a newer release exists
         run: python3 scripts/bump_llvm.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Detect a changed pin
         id: changed
