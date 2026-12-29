@@ -51,9 +51,9 @@ jobs:
             arch: AMD64
             build: cp312-win_amd64
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -79,7 +79,7 @@ jobs:
 
       - name: Cache the LLVM source tarball
         id: cache-llvm
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .llvm-src
           key: llvm-src-${{ hashFiles('llvm-version.txt') }}
@@ -117,7 +117,7 @@ jobs:
           CIBW_BUILD: ${{ matrix.build }}
 
       - name: Upload the wheel
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: wheels-${{ matrix.label }}
           path: wheelhouse/*.whl
@@ -131,7 +131,7 @@ jobs:
       id-token: write
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -142,7 +142,7 @@ jobs:
           git push --dry-run --atomic origin HEAD:refs/heads/main "HEAD:refs/tags/$TAG"
 
       - name: Download the wheels
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: wheels-*
           path: dist
